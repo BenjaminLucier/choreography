@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "insert into \"retired_member_id\" (\"id\", \"retired_at\", \"name\")\n           select \"id\", $2, case when $3 then \"name\" end from \"member\" where \"id\" = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "db06a34baf660eb5bd1119d9958b1ee2682e6dcaf8a91630921fcef6bd0bf212"
+}

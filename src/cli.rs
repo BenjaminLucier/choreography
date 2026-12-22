@@ -30,6 +30,12 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Run the board.
     Serve(ServeFlags),
+    /// An agent session's own MCP server, on stdio, for a board `serve` is running.
+    ///
+    /// The session calls `join` to become a member and `leave` when it is done; ending the
+    /// process leaves too. It writes to the board's database, so it runs as the user `serve`
+    /// runs as, on the same machine.
+    Mcp(McpFlags),
     /// Manage the members who may use the board.
     Member(MemberArgs),
     /// Write, print or locate the config file.
@@ -48,10 +54,22 @@ pub(crate) enum Command {
 /// file. `global`, so it can follow the subcommand: `member add --db board.db`.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct DbFlag {
-    /// The SQLite file [default: choreography.db]
+    /// The SQLite file [default: ./choreography.db if there, else in your data directory]
     #[arg(long, global = true, value_name = "PATH")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) db: Option<PathBuf>,
+}
+
+/// Where `mcp` finds the board: the same settings `serve` was given.
+#[derive(Debug, Default, Args, Serialize)]
+pub(crate) struct McpFlags {
+    /// Where `serve` listens [default: 127.0.0.1:4790]
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) addr: Option<SocketAddr>,
+    #[command(flatten)]
+    #[serde(flatten)]
+    pub(crate) db: DbFlag,
 }
 
 /// The settings people change from run to run: the last layer of the configuration.

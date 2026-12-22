@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "select \"name\" from \"member_name\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "retired_member_id",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6f540cc18539be336bc0e7f1357b0742912d61e2600613af910ef3c0324005db"
+}

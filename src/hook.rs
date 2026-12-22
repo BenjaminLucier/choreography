@@ -337,26 +337,30 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-/// A connection to the board as the member, speaking the stateless protocol so the server keeps no
-/// session for a hook that runs once and goes.
+/// A client of the board at `url` as the member holding `token`, speaking the stateless protocol,
+/// so the server keeps no session for it and can restart under it.
+pub(crate) async fn connect(url: &str, token: &str) -> Result<RunningService<RoleClient, ()>> {
+    let config =
+        StreamableHttpClientTransportConfig::with_uri(url.to_owned()).auth_header(token.to_owned());
+    let lifecycle = ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    };
+    ().serve_with_lifecycle(
+        StreamableHttpClientTransport::from_config(config),
+        lifecycle,
+    )
+    .await
+    .map_err(|error| anyhow!("connecting to {url}: {error}"))
+}
+
+/// A connection to the board as the hook's member.
 struct Board {
     client: RunningService<RoleClient, ()>,
 }
 
 impl Board {
     async fn connect(settings: &Settings) -> Result<Self> {
-        let config = StreamableHttpClientTransportConfig::with_uri(settings.url.clone())
-            .auth_header(settings.token.clone());
-        let lifecycle = ClientLifecycleMode::Discover {
-            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-        };
-        let client = ()
-            .serve_with_lifecycle(
-                StreamableHttpClientTransport::from_config(config),
-                lifecycle,
-            )
-            .await
-            .map_err(|error| anyhow!("connecting to {}: {error}", settings.url))?;
+        let client = connect(&settings.url, &settings.token).await?;
         Ok(Self { client })
     }
 

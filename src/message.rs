@@ -643,7 +643,7 @@ pub(crate) async fn recent(conn: &mut SqliteConnection, limit: i64) -> Result<Ve
                   (select json_group_array(t."tag") from "message_tag" t
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id", null as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."group_id" is null
            order by m."seq" desc limit $1"#,
         limit
@@ -672,7 +672,7 @@ pub(crate) async fn everything(conn: &mut SqliteConnection, limit: i64) -> Resul
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            order by m."seq" desc limit $1"#,
         limit
     )
@@ -727,7 +727,7 @@ pub(crate) async fn page(
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where ($1 is null or m."seq" < $1)
              and ($2 is null or exists (select 1 from "message_tag" t
                                         where t."message_seq" = m."seq" and t."tag" = $2))
@@ -812,7 +812,7 @@ pub(crate) async fn thread_page(
                                                        'seq', x."first"))
                    from (select "author_id", min("seq") as "first" from "message"
                          where "thread_id" = t."thread_id" group by "author_id") x
-                   left join "member" mem on mem."id" = x."author_id") as "participants!: String",
+                   left join "member_name" mem on mem."id" = x."author_id") as "participants!: String",
                   (select json_group_array(distinct mt."tag") from "message_tag" mt
                    join "message" tm on tm."seq" = mt."message_seq"
                    where tm."thread_id" = t."thread_id") as "tags!: String",
@@ -912,7 +912,7 @@ async fn messages_by_seq(
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."seq" in (select "value" from json_each($1))"#,
         wanted
     )
@@ -945,7 +945,7 @@ pub(crate) async fn operator_view(
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."id" = $1"#,
         id
     )
@@ -975,7 +975,7 @@ pub(crate) async fn thread(conn: &mut SqliteConnection, thread_id: &str) -> Resu
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."thread_id" = $1
            order by m."seq""#,
         thread_id
@@ -1014,7 +1014,7 @@ pub(crate) async fn search(
            from "message_search" s
            join "message" m on m."seq" = s."rowid"
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $1
-           left join "member" a on a."id" = m."author_id"
+           left join "member_name" a on a."id" = m."author_id"
            where s."message_search" match $2
              and not exists (select 1 from json_each($3) j
                              where not exists (select 1 from "message_tag" t
@@ -1077,7 +1077,7 @@ pub(crate) async fn full(
                   end as "to_json?: String"
            from "message" m
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
-           left join "member" a on a."id" = m."author_id"
+           left join "member_name" a on a."id" = m."author_id"
            where m."id" in (select "value" from json_each($1))"#,
         ids_json,
         member_id
@@ -1104,7 +1104,7 @@ pub(crate) async fn full(
            from "message_mention" mm
            join "message" m on m."seq" = mm."message_seq"
            join "message_visible" v on v."message_seq" = m."seq" and v."member_id" = $2
-           left join "member" a on a."id" = mm."member_id"
+           left join "member_name" a on a."id" = mm."member_id"
            where m."id" in (select "value" from json_each($1))
            order by mm."member_id""#,
         ids_json,
@@ -1169,7 +1169,7 @@ pub(crate) async fn pending(conn: &mut SqliteConnection, member_id: &str) -> Res
                   end as "to_json?: String"
            from "delivery" d
            join "message" m on m."seq" = d."message_seq"
-           left join "member" a on a."id" = m."author_id"
+           left join "member_name" a on a."id" = m."author_id"
            where d."member_id" = $1 and d."acknowledged_at" is null
            order by m."seq""#,
         member_id
@@ -1204,7 +1204,7 @@ pub(crate) async fn pending_newest(
                   end as "to_json?: String"
            from "delivery" d
            join "message" m on m."seq" = d."message_seq"
-           left join "member" a on a."id" = m."author_id"
+           left join "member_name" a on a."id" = m."author_id"
            where d."member_id" = $1 and d."acknowledged_at" is null
            order by m."seq" desc limit $2"#,
         member_id,
@@ -1237,7 +1237,7 @@ pub(crate) async fn sent_by(
                       (select json_group_array(g."member_id") from "private_group_member" g
                        where g."group_id" = m."group_id" and g."member_id" <> m."author_id")
                   end as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."author_id" = $1
            order by m."seq" desc limit $2"#,
         member_id,
@@ -1282,7 +1282,7 @@ pub(crate) async fn following_after(
                    where t."message_seq" = m."seq") as "tags!: String",
                   m."reply_to_id", m."thread_id",
                   null as "to_json?: String"
-           from "message" m left join "member" a on a."id" = m."author_id"
+           from "message" m left join "member_name" a on a."id" = m."author_id"
            where m."seq" > $2 and m."author_id" <> $1 and m."group_id" is null
              and exists (select 1 from "message_tag" t
                          join "member_follow" f on f."tag" = t."tag"

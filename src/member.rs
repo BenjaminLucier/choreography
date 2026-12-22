@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use serde::Serialize;
-use sqlx::{Acquire as _, SqliteConnection};
+use sqlx::{Connection as _, SqliteConnection};
 
 use crate::credential::{self, Token};
 
@@ -144,25 +144,42 @@ pub(crate) async fn list(conn: &mut SqliteConnection) -> Result<Vec<Member>> {
 }
 
 /// Removes a member and retires its id, so no later member is given it; whether there was one.
+/// Its messages stay, without its name.
 pub(crate) async fn remove(conn: &mut SqliteConnection, now: Timestamp, id: &str) -> Result<bool> {
-    let mut tx = conn.begin().await.context("removing the member")?;
+    retire(conn, now, id, false).await
+}
+
+/// [`remove`] for a member that signs out itself: its messages keep its name.
+pub(crate) async fn leave(conn: &mut SqliteConnection, now: Timestamp, id: &str) -> Result<bool> {
+    retire(conn, now, id, true).await
+}
+
+async fn retire(
+    conn: &mut SqliteConnection,
+    now: Timestamp,
+    id: &str,
+    keep_name: bool,
+) -> Result<bool> {
+    let mut tx = conn
+        .begin_with("begin immediate")
+        .await
+        .context("removing the member")?;
+    sqlx::query!(
+        r#"insert into "retired_member_id" ("id", "retired_at", "name")
+           select "id", $2, case when $3 then "name" end from "member" where "id" = $1"#,
+        id,
+        now.to_sqlx(),
+        keep_name,
+    )
+    .execute(&mut *tx)
+    .await
+    .context("retiring the id")?;
     let done = sqlx::query!(r#"delete from "member" where "id" = $1"#, id)
         .execute(&mut *tx)
         .await
         .context("removing the member")?;
-    let removed = done.rows_affected() > 0;
-    if removed {
-        sqlx::query!(
-            r#"insert into "retired_member_id" ("id", "retired_at") values ($1, $2)"#,
-            id,
-            now.to_sqlx()
-        )
-        .execute(&mut *tx)
-        .await
-        .context("retiring the id")?;
-    }
     tx.commit().await.context("removing the member")?;
-    Ok(removed)
+    Ok(done.rows_affected() > 0)
 }
 
 /// Replaces a member's token with a new one, which stops the old one working. `None` when there
@@ -271,7 +288,7 @@ mod tests {
     use sqlx::SqlitePool;
 
     use super::{
-        Member, NAME_CHARS, add, add_with, check_name, get, id_for_token, list, remove,
+        Member, NAME_CHARS, add, add_with, check_name, get, id_for_token, leave, list, remove,
         rotate_token, set_authority, set_name, touch,
     };
     use crate::clock::Clock;
@@ -400,6 +417,25 @@ mod tests {
             .collect();
 
         assert_eq!(ids, [b.id, c.id, a.id]);
+    }
+
+    #[sqlx::test]
+    async fn only_a_member_that_left_keeps_its_name(pool: SqlitePool) {
+        let mut conn = pool.acquire().await.unwrap();
+        let now = Clock::frozen("2026-12-17T10:00:00Z").now();
+        let (left, _) = add(&mut conn, now, Some("left"), false).await.unwrap();
+        let (removed, _) = add(&mut conn, now, Some("removed"), false).await.unwrap();
+
+        assert!(leave(&mut conn, now, &left.id).await.unwrap());
+        assert!(remove(&mut conn, now, &removed.id).await.unwrap());
+        assert!(!leave(&mut conn, now, &left.id).await.unwrap());
+
+        let names = sqlx::query_scalar!(r#"select "name" from "member_name""#)
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(names, [Some("left".to_owned())]);
+        assert_eq!(list(&mut conn).await.unwrap(), []);
     }
 
     #[sqlx::test]

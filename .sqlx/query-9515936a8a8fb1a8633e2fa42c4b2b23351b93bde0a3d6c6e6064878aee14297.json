@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           order by m.\"seq\" desc limit $1",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member_name\" a on a.\"id\" = m.\"author_id\"\n           where d.\"member_id\" = $1 and d.\"acknowledged_at\" is null\n           order by m.\"seq\" desc limit $2",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -116,7 +116,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "3eb8083fb77f0722966d19c4f8130c24e6a6306b7160bfe074e2835b8e294a92"
+  "hash": "9515936a8a8fb1a8633e2fa42c4b2b23351b93bde0a3d6c6e6064878aee14297"
 }

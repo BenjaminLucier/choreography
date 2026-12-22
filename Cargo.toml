@@ -68,6 +68,8 @@ jiff-sqlx = { version = "1.0.0", features = ["sqlite"] }
 rmcp = { version = "3.13.0", default-features = false, features = [
     "macros",
     "server",
+    # `choreography mcp` (`session.rs`).
+    "transport-io",
     "transport-streamable-http-server",
     "client",
     "reqwest",
@@ -110,6 +112,8 @@ figment = { version = "0.10.19", features = ["test"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["testing", "trace"] }
 predicates = "3.1.3"
 tempfile = "3.27.0"
+# The tests drive `choreography mcp` over its pipes.
+tokio = { version = "1.54.2", features = ["process"] }
 tower = { version = "0.5.3", features = ["util"] }
 # Writes the console's TypeScript types from the Rust ones, in a test (`web/types.rs`). Its jiff
 # support is for jiff 0.2, so instants are typed as strings by hand.

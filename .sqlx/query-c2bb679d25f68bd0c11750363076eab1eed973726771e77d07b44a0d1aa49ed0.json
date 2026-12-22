@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select d.\"message_seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where d.\"member_id\" = $1 and d.\"seen_at\" is null\n           order by d.\"message_seq\" limit $2",
+  "query": "select d.\"message_seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\"\n           from \"delivery\" d\n           join \"message\" m on m.\"seq\" = d.\"message_seq\"\n           left join \"member_name\" a on a.\"id\" = m.\"author_id\"\n           where d.\"member_id\" = $1 and d.\"seen_at\" is null\n           order by d.\"message_seq\" limit $2",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "f3a7ddb814f30723a6453b6e69566cfbe9249a81ce81cf3fb1472c3817259a24"
+  "hash": "c2bb679d25f68bd0c11750363076eab1eed973726771e77d07b44a0d1aa49ed0"
 }

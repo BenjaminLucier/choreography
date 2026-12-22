@@ -21,6 +21,7 @@ mod rate_limit;
 mod retention;
 mod search;
 mod serve;
+mod session;
 mod status;
 mod telemetry;
 mod theme;
@@ -61,11 +62,19 @@ fn execute(cli: Cli) -> Result<()> {
         telemetry = Some(telemetry::init(config.log_format)?);
         serving = Some(config);
     }
+    let is_mcp = matches!(cli.command, Command::Mcp(_));
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the async runtime")
-        .and_then(|runtime| runtime.block_on(run(cli, serving)));
+        .and_then(|runtime| {
+            let result = runtime.block_on(run(cli, serving));
+            // After a signal, `mcp` still has a read of stdin that only its client can end.
+            if is_mcp {
+                runtime.shutdown_background();
+            }
+            result
+        });
     if let Some(telemetry) = telemetry {
         telemetry.shutdown();
     }
@@ -76,6 +85,7 @@ async fn run(cli: Cli, serving: Option<Config>) -> Result<()> {
     match cli.command {
         Command::Config { action } => config_command(&action, &cli.config),
         Command::Serve(_) => serve::run(&serving.expect("loaded before the runtime")).await,
+        Command::Mcp(flags) => session::run(&cli.config, flags).await,
         Command::Member(args) => member_command::run(&args, &cli.config).await,
         Command::Hook { action } => hook_command(&action).await,
     }

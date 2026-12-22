@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"message_search\" s\n           join \"message\" m on m.\"seq\" = s.\"rowid\"\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $1\n           left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where s.\"message_search\" match $2\n             and not exists (select 1 from json_each($3) j\n                             where not exists (select 1 from \"message_tag\" t\n                                               where t.\"message_seq\" = m.\"seq\"\n                                                 and t.\"tag\" = j.\"value\"))\n             and ($4 is null or m.\"author_id\" = $4)\n             and ($5 is null or unixepoch(m.\"sent_at\", 'subsec') >= unixepoch($5, 'subsec'))\n           order by s.\"rank\", m.\"seq\" desc limit $6",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"message\" m left join \"member_name\" a on a.\"id\" = m.\"author_id\"\n           where m.\"author_id\" = $1\n           order by m.\"seq\" desc limit $2",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -116,7 +116,7 @@
       }
     ],
     "parameters": {
-      "Right": 6
+      "Right": 2
     },
     "nullable": [
       false,
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "17d78a051111c9c22721f2be6945cc6a433a8a33158e4a2cd2fd82609d5a0596"
+  "hash": "826eb6feccfcbe1991924ce0da07944fd0f218695a3a623fd9b5da194fbafcb7"
 }
