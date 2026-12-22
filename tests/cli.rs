@@ -5,7 +5,7 @@ use predicates::str::contains;
 
 mod common;
 
-use common::choreography;
+use common::{choreography, default_db};
 
 #[test]
 fn config_init_then_show_prints_the_defaults() {
@@ -24,7 +24,6 @@ fn config_init_then_show_prints_the_defaults() {
     let shown = String::from_utf8(shown.stdout).unwrap();
     for line in [
         "addr = \"127.0.0.1:4790\"",
-        "db = \"choreography.db\"",
         "retention = \"7d\"",
         "log_format = \"pretty\"",
         "short_chars = 280",
@@ -32,6 +31,8 @@ fn config_init_then_show_prints_the_defaults() {
     ] {
         assert!(shown.contains(line), "missing `{line}` in:\n{shown}");
     }
+    let database = default_db(dir.path()).display().to_string();
+    assert!(shown.contains(&database), "{shown}");
 }
 
 #[test]

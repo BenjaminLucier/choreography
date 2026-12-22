@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig, Tool};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -42,7 +42,7 @@ use crate::{search, status, telemetry};
 /// What the server tells every agent that connects: section 8 of `docs/spec.md`, word for word, in
 /// `instructions.md` (a file, so no line is longer than the column limit). A test keeps the two the
 /// same.
-const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
+pub(crate) const INSTRUCTIONS: &str = include_str!("instructions.md").trim_ascii_end();
 
 /// How many of the latest public messages `board` shows.
 const RECENT_MESSAGES: i64 = 20;
@@ -75,6 +75,11 @@ pub(crate) fn service(
         Arc::new(LocalSessionManager::default()),
         config,
     )
+}
+
+/// The board's tools, as `/mcp` lists them: what `choreography mcp` offers before it has joined.
+pub(crate) fn tools() -> Vec<Tool> {
+    Board::tool_router().list_all()
 }
 
 /// Why a tool call was refused or failed. A refusal reaches the agent as a tool result; the code is

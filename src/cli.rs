@@ -13,23 +13,33 @@ use crate::theme;
 #[derive(Debug, Parser)]
 #[command(version, about, styles = theme::clap_styles())]
 pub(crate) struct Cli {
-    /// The config file, beside the board's database. A missing file is fine.
-    #[arg(
-        long,
-        global = true,
-        env = "CHOREOGRAPHY_CONFIG",
-        default_value = "choreography.toml",
-        value_name = "PATH"
-    )]
-    pub(crate) config: PathBuf,
+    /// The config file, beside the board's database. A missing file is fine [default:
+    /// choreography.toml here; for `mcp`, the one in your data directory]
+    #[arg(long, global = true, env = "CHOREOGRAPHY_CONFIG", value_name = "PATH")]
+    pub(crate) config: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
+}
+
+impl Cli {
+    /// The config file of every command but `mcp`, which never reads one from where it starts.
+    pub(crate) fn config_path(&self) -> PathBuf {
+        self.config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("choreography.toml"))
+    }
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     /// Run the board.
     Serve(ServeFlags),
+    /// An agent session's own MCP server, on stdio, for a board `serve` is running.
+    ///
+    /// The session calls `join` to become a member and `leave` when it is done; ending the
+    /// process leaves too. It writes to the board's database, so it runs as the user `serve`
+    /// runs as, on the same machine.
+    Mcp(McpFlags),
     /// Manage the members who may use the board.
     Member(MemberArgs),
     /// Write, print or locate the config file.
@@ -48,8 +58,21 @@ pub(crate) enum Command {
 /// file. `global`, so it can follow the subcommand: `member add --db board.db`.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct DbFlag {
-    /// The SQLite file [default: choreography.db]
+    /// The SQLite file [default: ./choreography.db if there, else in your data directory]
     #[arg(long, global = true, value_name = "PATH")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) db: Option<PathBuf>,
+}
+
+/// Where `mcp` finds the board.
+#[derive(Debug, Default, Args, Serialize)]
+pub(crate) struct McpFlags {
+    /// Where `serve` listens [default: 127.0.0.1:4790]
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) addr: Option<SocketAddr>,
+    /// Join only if the board uses this database [default: whichever it uses]
+    #[arg(long, value_name = "PATH")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) db: Option<PathBuf>,
 }
@@ -57,6 +80,11 @@ pub(crate) struct DbFlag {
 /// The settings people change from run to run: the last layer of the configuration.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct ServeFlags {
+    /// Run as a background service: in your data directory, so the config file and the database
+    /// are the ones there, wherever it is started from
+    #[arg(long)]
+    #[serde(skip)]
+    pub(crate) service: bool,
     /// Where to listen [default: 127.0.0.1:4790]
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\", null as \"to_json?: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"group_id\" is null\n           order by m.\"seq\" desc limit $1",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"message\" m left join \"member_name\" a on a.\"id\" = m.\"author_id\"\n           where m.\"thread_id\" = $1\n           order by m.\"seq\"",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -111,7 +111,7 @@
       {
         "name": "to_json?: String",
         "ordinal": 10,
-        "type_info": "Null",
+        "type_info": "Text",
         "origin": "Expression"
       }
     ],
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "fdae0b9ef350248f2062a1036dce16ffbe18fe852eb19e60f3fc03334d709599"
+  "hash": "84649a84761d814bf74ef23941e11942598dc9b975e0ea63281f4ea5cf140be8"
 }

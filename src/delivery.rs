@@ -357,7 +357,7 @@ pub(crate) async fn inbox(
         r#"select d."message_seq", m."id", m."author_id", a."name" as "author_name", m."short"
            from "delivery" d
            join "message" m on m."seq" = d."message_seq"
-           left join "member" a on a."id" = m."author_id"
+           left join "member_name" a on a."id" = m."author_id"
            where d."member_id" = $1 and d."seen_at" is null
            order by d."message_seq" limit $2"#,
         member_id,

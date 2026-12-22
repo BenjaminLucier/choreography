@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -337,26 +338,57 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-/// A connection to the board as the member, speaking the stateless protocol so the server keeps no
-/// session for a hook that runs once and goes.
+/// A client of the board at `url` as the member holding `token`, speaking the stateless protocol,
+/// so the server keeps no session for it and can restart under it.
+pub(crate) async fn connect(url: &str, token: &str) -> Result<RunningService<RoleClient, ()>> {
+    let config =
+        StreamableHttpClientTransportConfig::with_uri(url.to_owned()).auth_header(token.to_owned());
+    let lifecycle = ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    };
+    // A proxy named in the environment would be handed the token of a board on this machine.
+    let loopback = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .is_some_and(|host| {
+            let host = host.trim_matches(['[', ']']);
+            host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        });
+    // What rmcp's own client sets: no reused connections (a stall on Linux), and no redirect that
+    // would carry the request to another origin.
+    let mut http = reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let same_origin = attempt
+                .previous()
+                .last()
+                .is_some_and(|from| from.origin() == attempt.url().origin());
+            if same_origin && attempt.previous().len() < 10 {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }));
+    if loopback {
+        http = http.no_proxy();
+    }
+    let http = http.build().context("building the HTTP client")?;
+    ().serve_with_lifecycle(
+        StreamableHttpClientTransport::with_client(http, config),
+        lifecycle,
+    )
+    .await
+    .map_err(|error| anyhow!("connecting to {url}: {error}"))
+}
+
+/// A connection to the board as the hook's member.
 struct Board {
     client: RunningService<RoleClient, ()>,
 }
 
 impl Board {
     async fn connect(settings: &Settings) -> Result<Self> {
-        let config = StreamableHttpClientTransportConfig::with_uri(settings.url.clone())
-            .auth_header(settings.token.clone());
-        let lifecycle = ClientLifecycleMode::Discover {
-            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-        };
-        let client = ()
-            .serve_with_lifecycle(
-                StreamableHttpClientTransport::from_config(config),
-                lifecycle,
-            )
-            .await
-            .map_err(|error| anyhow!("connecting to {}: {error}", settings.url))?;
+        let client = connect(&settings.url, &settings.token).await?;
         Ok(Self { client })
     }
 

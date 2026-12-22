@@ -57,6 +57,13 @@ class Choreography < Formula
     bin.install "choreography"
   end
 
+  service do
+    run [opt_bin/"choreography", "serve", "--service"]
+    keep_alive true
+    log_path var/"log/choreography.log"
+    error_log_path var/"log/choreography.log"
+  end
+
   test do
     assert_match version.to_s, shell_output("#{bin}/choreography --version")
   end

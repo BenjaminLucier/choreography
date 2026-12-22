@@ -10,7 +10,7 @@ use sqlx::{ConnectOptions, SqliteConnection};
 
 mod common;
 
-use common::choreography;
+use common::{choreography, default_db};
 
 /// What `member add` or `member token` printed: the id and the token.
 struct Issued {
@@ -41,7 +41,7 @@ fn add(dir: &Path, args: &[&str]) -> Issued {
 /// The hashes the database holds, by member id, read through a read-only connection.
 async fn stored_hashes(dir: &Path) -> Vec<(String, Vec<u8>)> {
     let mut conn: SqliteConnection = SqliteConnectOptions::new()
-        .filename(dir.join("choreography.db"))
+        .filename(default_db(dir))
         .read_only(true)
         .connect()
         .await
@@ -95,12 +95,14 @@ async fn the_token_is_never_shown_again_and_the_database_holds_only_its_hash() {
         stored_hashes(dir.path()).await,
         vec![(issued.id, sha256(&issued.token))]
     );
-    for file in ["choreography.db", "choreography.db-wal"] {
-        let bytes = std::fs::read(dir.path().join(file)).unwrap_or_default();
+    let database = default_db(dir.path());
+    for file in [database.clone(), database.with_extension("db-wal")] {
+        let bytes = std::fs::read(&file).unwrap_or_default();
         let needle = issued.token.as_bytes();
         assert!(
             !bytes.windows(needle.len()).any(|window| window == needle),
-            "the token is in {file}"
+            "the token is in {}",
+            file.display()
         );
     }
 }
@@ -215,7 +217,7 @@ fn the_db_flag_picks_the_file_the_members_live_in() {
     let issued = add(dir.path(), &["--db", "other.db"]);
 
     assert!(dir.path().join("other.db").exists());
-    assert!(!dir.path().join("choreography.db").exists());
+    assert!(!default_db(dir.path()).exists());
     let list = stdout(dir.path(), &["member", "list", "--db", "other.db"]);
     assert!(list.contains(&issued.id));
     assert!(!stdout(dir.path(), &["member", "list"]).contains(&issued.id));

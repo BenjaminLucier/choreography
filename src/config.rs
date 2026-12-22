@@ -19,6 +19,38 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// The prefix of every setting's environment variable: `CHOREOGRAPHY_LIMITS__SHORT_CHARS`.
 const ENV_PREFIX: &str = "CHOREOGRAPHY_";
 
+/// `CHOREOGRAPHY_*` variables that aren't settings: the file's path, which clap reads, and what
+/// the ground control hook reads from the agent's environment.
+const NOT_SETTINGS: [&str; 4] = ["config", "token", "url", "urgent_tags"];
+
+/// The database's file name, and the path of one in the working directory.
+const DB_FILE: &str = "choreography.db";
+
+/// Where the database is when nothing names one and the working directory has none: the same file
+/// for `serve` and every `mcp`, wherever each is started. `choreography.db` when the user has no
+/// home directory.
+pub(crate) fn default_db() -> PathBuf {
+    data_dir().map_or_else(|| PathBuf::from(DB_FILE), |data| data.join(DB_FILE))
+}
+
+/// choreography's directory among the user's data; `None` without a home directory.
+pub(crate) fn data_dir() -> Option<PathBuf> {
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let home = || std::env::home_dir().filter(|path| path.is_absolute());
+    let data = if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library/Application Support"))
+    } else if cfg!(windows) {
+        absolute("LOCALAPPDATA")
+    } else {
+        absolute("XDG_DATA_HOME").or_else(|| home().map(|home| home.join(".local/share")))
+    };
+    data.map(|data| data.join("choreography"))
+}
+
 /// A commented `choreography.toml` of every default, written by `config init`. A test keeps it in
 /// step with [`Config::default`].
 pub(crate) const TEMPLATE: &str = r#"# choreography.toml: every key is optional; these are defaults.
@@ -26,7 +58,9 @@ pub(crate) const TEMPLATE: &str = r#"# choreography.toml: every key is optional;
 # CHOREOGRAPHY_LIMITS__SHORT_CHARS) and the flags of `choreography serve` override this file.
 
 # addr = "127.0.0.1:4790"
-# db = "choreography.db"
+# The default db is ./choreography.db when there is one, else choreography/choreography.db in your
+# data directory (`choreography config show` prints it).
+# db = "board.db"
 # retention = "7d"            # "1h", "30d", or "forever"
 # log_format = "pretty"       # or "json"
 
@@ -66,7 +100,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             addr: SocketAddr::from((Ipv4Addr::LOCALHOST, 4790)),
-            db: PathBuf::from("choreography.db"),
+            db: default_db(),
             retention: Retention::default(),
             log_format: LogFormat::default(),
             limits: Limits::default(),
@@ -209,22 +243,48 @@ impl<'de> Deserialize<'de> for Retention {
 
 impl Config {
     /// The settings `serve` runs with: the defaults, then the file at `path` (a missing file is
-    /// fine), then `CHOREOGRAPHY_*` variables, then the flags that were given.
+    /// fine), then `CHOREOGRAPHY_*` variables, then the flags that were given. When none of them
+    /// names a database, `./choreography.db` is used if it is there, else [`default_db`].
     pub(crate) fn load(path: &Path, flags: &impl Serialize) -> Result<Self> {
-        let mut figment = Figment::new();
-        // figment 0.10.19's `file_exact` fails on a missing file, so a file that isn't there is
-        // left out here instead. Not `Toml::file`: for a relative path it also searches every
-        // parent directory, which could read another file than the one `config path` prints.
-        if path.exists() {
-            figment = figment.merge(Toml::file_exact(path));
+        let figment = layers(Some(path), flags);
+        let named = figment.find_value("db").is_ok();
+        let mut config: Self = figment.extract().context("reading the configuration")?;
+        if !named && Path::new(DB_FILE).exists() {
+            config.db = PathBuf::from(DB_FILE);
         }
-        figment
-            // `CHOREOGRAPHY_CONFIG` names the file, not a setting; clap reads it.
-            .merge(Env::prefixed(ENV_PREFIX).split("__").ignore(&["config"]))
-            .merge(Serialized::defaults(flags))
-            .extract()
-            .context("reading the configuration")
+        Ok(config)
     }
+
+    /// The settings of `mcp`, which starts in whatever project an agent works on and so takes
+    /// nothing from there: the file at `path` only when one was named, else the one in
+    /// [`data_dir`]. Also the database the environment or a flag asks for.
+    pub(crate) fn load_for_mcp(
+        path: Option<&Path>,
+        flags: &impl Serialize,
+    ) -> Result<(Self, Option<PathBuf>)> {
+        let own = data_dir().map(|data| data.join("choreography.toml"));
+        let config = layers(path.or(own.as_deref()), flags)
+            .extract()
+            .context("reading the configuration")?;
+        let asked = layers(None, flags).extract_inner::<PathBuf>("db").ok();
+        Ok((config, asked))
+    }
+}
+
+/// The file, the environment and the flags, later ones winning. The defaults are `Config`'s own.
+fn layers(path: Option<&Path>, flags: &impl Serialize) -> Figment {
+    let mut figment = Figment::new();
+    // figment 0.10.19's `file_exact` fails on a missing file, so a file that isn't there is left
+    // out here instead. Not `Toml::file`: for a relative path it also searches every parent
+    // directory, which could read another file than the one `config path` prints.
+    if let Some(path) = path
+        && path.exists()
+    {
+        figment = figment.merge(Toml::file_exact(path));
+    }
+    figment
+        .merge(Env::prefixed(ENV_PREFIX).split("__").ignore(&NOT_SETTINGS))
+        .merge(Serialized::defaults(flags))
 }
 
 #[cfg(test)]
@@ -307,12 +367,16 @@ mod tests {
 
     #[test]
     fn the_template_holds_every_default_and_nothing_else() {
-        let from_template: toml::Table = toml::from_str(&uncommented()).unwrap();
+        let mut from_template: toml::Table = toml::from_str(&uncommented()).unwrap();
         let from_defaults = toml::Table::try_from(Config::default()).unwrap();
         let (mut template_keys, mut default_keys) = (BTreeSet::new(), BTreeSet::new());
         keys(&from_template, "", &mut template_keys);
         keys(&from_defaults, "", &mut default_keys);
         assert_eq!(template_keys, default_keys);
+        // `db`'s default depends on the machine, so the template shows an example.
+        from_template.remove("db");
+        let mut from_defaults = from_defaults;
+        from_defaults.remove("db");
         assert_eq!(from_template, from_defaults);
     }
 
@@ -388,6 +452,29 @@ mod tests {
             let config = load().unwrap();
             assert_eq!(config.limits.short_chars, 99);
             assert_eq!(config.limits.tag_chars, 32);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_database_in_the_working_directory_is_used_only_when_none_is_named() {
+        Jail::expect_with(|jail| {
+            assert_eq!(load().unwrap().db, super::default_db());
+            jail.create_file("choreography.db", "")?;
+            assert_eq!(load().unwrap().db.as_os_str(), "choreography.db");
+            jail.set_env("CHOREOGRAPHY_DB", "other.db");
+            assert_eq!(load().unwrap().db.as_os_str(), "other.db");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn the_hooks_variables_are_not_settings() {
+        Jail::expect_with(|jail| {
+            jail.set_env("CHOREOGRAPHY_TOKEN", "chg_x");
+            jail.set_env("CHOREOGRAPHY_URL", "http://127.0.0.1:1/mcp");
+            jail.set_env("CHOREOGRAPHY_URGENT_TAGS", "urgent");
+            assert!(load().is_ok());
             Ok(())
         });
     }

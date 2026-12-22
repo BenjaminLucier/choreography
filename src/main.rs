@@ -18,9 +18,11 @@ mod member_command;
 mod mention;
 mod message;
 mod rate_limit;
+mod registry;
 mod retention;
 mod search;
 mod serve;
+mod session;
 mod status;
 mod telemetry;
 mod theme;
@@ -57,26 +59,47 @@ fn execute(cli: Cli) -> Result<()> {
     let mut telemetry = None;
     let mut serving = None;
     if let Command::Serve(flags) = &cli.command {
-        let config = Config::load(&cli.config, flags)?;
+        // Before the runtime has threads: every relative path after this is in the data directory.
+        if flags.service {
+            enter_data_dir()?;
+        }
+        let config = Config::load(&cli.config_path(), flags)?;
         telemetry = Some(telemetry::init(config.log_format)?);
         serving = Some(config);
     }
+    let is_mcp = matches!(cli.command, Command::Mcp(_));
     let result = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the async runtime")
-        .and_then(|runtime| runtime.block_on(run(cli, serving)));
+        .and_then(|runtime| {
+            let result = runtime.block_on(run(cli, serving));
+            // After a signal, `mcp` still has a read of stdin that only its client can end.
+            if is_mcp {
+                runtime.shutdown_background();
+            }
+            result
+        });
     if let Some(telemetry) = telemetry {
         telemetry.shutdown();
     }
     result
 }
 
+fn enter_data_dir() -> Result<()> {
+    let directory = config::data_dir().context("there is no home directory")?;
+    db::create_private_dir(&directory)
+        .and_then(|()| std::env::set_current_dir(&directory))
+        .with_context(|| format!("entering {}", directory.display()))
+}
+
 async fn run(cli: Cli, serving: Option<Config>) -> Result<()> {
+    let path = cli.config_path();
     match cli.command {
-        Command::Config { action } => config_command(&action, &cli.config),
+        Command::Config { action } => config_command(&action, &path),
         Command::Serve(_) => serve::run(&serving.expect("loaded before the runtime")).await,
-        Command::Member(args) => member_command::run(&args, &cli.config).await,
+        Command::Mcp(flags) => session::run(cli.config.as_deref(), flags).await,
+        Command::Member(args) => member_command::run(&args, &path).await,
         Command::Hook { action } => hook_command(&action).await,
     }
 }

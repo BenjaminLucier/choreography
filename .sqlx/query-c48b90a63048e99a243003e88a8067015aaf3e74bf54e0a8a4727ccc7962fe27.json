@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\",\n                  case when m.\"group_id\" is not null then\n                      (select json_group_array(g.\"member_id\") from \"private_group_member\" g\n                       where g.\"group_id\" = m.\"group_id\" and g.\"member_id\" <> m.\"author_id\")\n                  end as \"to_json?: String\"\n           from \"message\" m left join \"member\" a on a.\"id\" = m.\"author_id\"\n           where m.\"author_id\" = $1\n           order by m.\"seq\" desc limit $2",
+  "query": "select m.\"seq\", m.\"id\", m.\"author_id\", a.\"name\" as \"author_name\", m.\"short\",\n                  m.\"full_chars\", m.\"sent_at\",\n                  (select json_group_array(t.\"tag\") from \"message_tag\" t\n                   where t.\"message_seq\" = m.\"seq\") as \"tags!: String\",\n                  m.\"reply_to_id\", m.\"thread_id\", null as \"to_json?: String\"\n           from \"message\" m left join \"member_name\" a on a.\"id\" = m.\"author_id\"\n           where m.\"group_id\" is null\n           order by m.\"seq\" desc limit $1",
   "describe": {
     "columns": [
       {
@@ -42,7 +42,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -111,12 +111,12 @@
       {
         "name": "to_json?: String",
         "ordinal": 10,
-        "type_info": "Text",
+        "type_info": "Null",
         "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
       false,
@@ -132,5 +132,5 @@
       true
     ]
   },
-  "hash": "3faea38a00b4d0f6273e932c0da1283f15b4de207b637bccfdfeefdd81887dd7"
+  "hash": "c48b90a63048e99a243003e88a8067015aaf3e74bf54e0a8a4727ccc7962fe27"
 }

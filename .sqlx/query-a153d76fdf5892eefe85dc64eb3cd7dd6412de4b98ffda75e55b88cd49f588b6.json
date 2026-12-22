@@ -1,0 +1,68 @@
+{
+  "db_name": "SQLite",
+  "query": "select t.\"thread_id\" as \"thread_id!\", t.\"first_seq\" as \"first_seq!: i64\",\n                  t.\"last_seq\" as \"last_seq!: i64\", t.\"messages\" as \"messages!: i64\",\n                  (select json_group_array(json_object('id', x.\"author_id\", 'name', mem.\"name\",\n                                                       'seq', x.\"first\"))\n                   from (select \"author_id\", min(\"seq\") as \"first\" from \"message\"\n                         where \"thread_id\" = t.\"thread_id\" group by \"author_id\") x\n                   left join \"member_name\" mem on mem.\"id\" = x.\"author_id\") as \"participants!: String\",\n                  (select json_group_array(distinct mt.\"tag\") from \"message_tag\" mt\n                   join \"message\" tm on tm.\"seq\" = mt.\"message_seq\"\n                   where tm.\"thread_id\" = t.\"thread_id\") as \"tags!: String\",\n                  (select count(*) from \"message\" pm\n                   where pm.\"thread_id\" = t.\"thread_id\"\n                     and exists (select 1 from \"delivery\" d\n                                 where d.\"message_seq\" = pm.\"seq\"\n                                   and d.\"acknowledged_at\" is null)) as \"pending!: i64\"\n           from (select \"thread_id\", min(\"seq\") as \"first_seq\", max(\"seq\") as \"last_seq\",\n                        count(*) as \"messages\"\n                 from \"message\" group by \"thread_id\") t\n           where ($1 is null or t.\"last_seq\" < $1)\n             and exists (\n                 select 1 from \"message\" m\n                 where m.\"thread_id\" = t.\"thread_id\"\n                   and ($2 is null or exists (select 1 from \"message_tag\" mt\n                                              where mt.\"message_seq\" = m.\"seq\" and mt.\"tag\" = $2))\n                   and ($3 is null or m.\"author_id\" = $3)\n                   and ($4 is null or (m.\"group_id\" is not null) = $4)\n                   and ($5 is null or exists (select 1 from \"delivery\" d\n                                              where d.\"message_seq\" = m.\"seq\"\n                                                and d.\"acknowledged_at\" is null) = $5)\n                   and ($6 is null or m.\"seq\" in (select s.\"rowid\" from \"message_search\" s\n                                                  where s.\"message_search\" match $6)))\n           order by t.\"last_seq\" desc limit $7",
+  "describe": {
+    "columns": [
+      {
+        "name": "thread_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "thread_id"
+          }
+        }
+      },
+      {
+        "name": "first_seq!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "last_seq!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "messages!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "participants!: String",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "tags!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "pending!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "a153d76fdf5892eefe85dc64eb3cd7dd6412de4b98ffda75e55b88cd49f588b6"
+}

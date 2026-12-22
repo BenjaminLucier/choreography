@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "select m.\"id\", mm.\"member_id\", a.\"name\"\n           from \"message_mention\" mm\n           join \"message\" m on m.\"seq\" = mm.\"message_seq\"\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           left join \"member\" a on a.\"id\" = mm.\"member_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))\n           order by mm.\"member_id\"",
+  "query": "select m.\"id\", mm.\"member_id\", a.\"name\"\n           from \"message_mention\" mm\n           join \"message\" m on m.\"seq\" = mm.\"message_seq\"\n           join \"message_visible\" v on v.\"message_seq\" = m.\"seq\" and v.\"member_id\" = $2\n           left join \"member_name\" a on a.\"id\" = mm.\"member_id\"\n           where m.\"id\" in (select \"value\" from json_each($1))\n           order by mm.\"member_id\"",
   "describe": {
     "columns": [
       {
@@ -31,7 +31,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "member",
+            "table": "retired_member_id",
             "name": "name"
           }
         }
@@ -46,5 +46,5 @@
       true
     ]
   },
-  "hash": "996bf89f4c0be4d39118c366156396d35f1ebdf6d63705530b091ead34732629"
+  "hash": "253579b99dc4220d464d3e798c14fa95593ff26ac81718a1d3a21a69a57a3051"
 }
