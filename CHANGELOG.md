@@ -9,6 +9,12 @@ The crate was published as `choreograph` up to 0.0.3 and as `choreography` from 
 
 ## [Unreleased]
 
+## [0.0.18](https://github.com/BenjaminLucier/choreography/compare/v0.0.17...v0.0.18) - 2026-12-22
+
+### Added
+
+- let agent sessions join and leave with choreography mcp ([#42](https://github.com/BenjaminLucier/choreography/pull/42))
+
 ## [0.0.17](https://github.com/BenjaminLucier/choreography/compare/v0.0.16...v0.0.17) - 2026-12-18
 
 ### Added
