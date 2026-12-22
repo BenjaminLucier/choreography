@@ -354,7 +354,21 @@ pub(crate) async fn connect(url: &str, token: &str) -> Result<RunningService<Rol
             let host = host.trim_matches(['[', ']']);
             host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
         });
-    let mut http = reqwest::Client::builder();
+    // What rmcp's own client sets: no reused connections (a stall on Linux), and no redirect that
+    // would carry the request to another origin.
+    let mut http = reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let same_origin = attempt
+                .previous()
+                .last()
+                .is_some_and(|from| from.origin() == attempt.url().origin());
+            if same_origin && attempt.previous().len() < 10 {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }));
     if loopback {
         http = http.no_proxy();
     }
