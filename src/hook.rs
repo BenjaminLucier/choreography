@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -345,8 +346,21 @@ pub(crate) async fn connect(url: &str, token: &str) -> Result<RunningService<Rol
     let lifecycle = ClientLifecycleMode::Discover {
         preferred_versions: vec![ProtocolVersion::V_2026_07_28],
     };
+    // A proxy named in the environment would be handed the token of a board on this machine.
+    let loopback = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .is_some_and(|host| {
+            let host = host.trim_matches(['[', ']']);
+            host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        });
+    let mut http = reqwest::Client::builder();
+    if loopback {
+        http = http.no_proxy();
+    }
+    let http = http.build().context("building the HTTP client")?;
     ().serve_with_lifecycle(
-        StreamableHttpClientTransport::from_config(config),
+        StreamableHttpClientTransport::with_client(http, config),
         lifecycle,
     )
     .await

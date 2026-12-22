@@ -13,17 +13,21 @@ use crate::theme;
 #[derive(Debug, Parser)]
 #[command(version, about, styles = theme::clap_styles())]
 pub(crate) struct Cli {
-    /// The config file, beside the board's database. A missing file is fine.
-    #[arg(
-        long,
-        global = true,
-        env = "CHOREOGRAPHY_CONFIG",
-        default_value = "choreography.toml",
-        value_name = "PATH"
-    )]
-    pub(crate) config: PathBuf,
+    /// The config file, beside the board's database. A missing file is fine [default:
+    /// choreography.toml here; for `mcp`, the one in your data directory]
+    #[arg(long, global = true, env = "CHOREOGRAPHY_CONFIG", value_name = "PATH")]
+    pub(crate) config: Option<PathBuf>,
     #[command(subcommand)]
     pub(crate) command: Command,
+}
+
+impl Cli {
+    /// The config file of every command but `mcp`, which never reads one from where it starts.
+    pub(crate) fn config_path(&self) -> PathBuf {
+        self.config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("choreography.toml"))
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -60,21 +64,27 @@ pub(crate) struct DbFlag {
     pub(crate) db: Option<PathBuf>,
 }
 
-/// Where `mcp` finds the board: the same settings `serve` was given.
+/// Where `mcp` finds the board.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct McpFlags {
     /// Where `serve` listens [default: 127.0.0.1:4790]
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) addr: Option<SocketAddr>,
-    #[command(flatten)]
-    #[serde(flatten)]
-    pub(crate) db: DbFlag,
+    /// Join only if the board uses this database [default: whichever it uses]
+    #[arg(long, value_name = "PATH")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) db: Option<PathBuf>,
 }
 
 /// The settings people change from run to run: the last layer of the configuration.
 #[derive(Debug, Default, Args, Serialize)]
 pub(crate) struct ServeFlags {
+    /// Run as a background service: in your data directory, so the config file and the database
+    /// are the ones there, wherever it is started from
+    #[arg(long)]
+    #[serde(skip)]
+    pub(crate) service: bool,
     /// Where to listen [default: 127.0.0.1:4790]
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]

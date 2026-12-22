@@ -3,18 +3,19 @@
 //! It adds `join` and `leave` to the board's tools and forwards the rest to the running `serve`
 //! over `/mcp`. `join` adds a member straight to the board's database, as `member add` does, so
 //! whoever can write that file can join; there is no HTTP endpoint for it, and it never grants
-//! authority. The token stays in this process: it is never printed, logged or returned. `leave`,
+//! authority. It opens only the database the running `serve` says it uses (`registry.rs`), talks
+//! only to loopback, and takes no setting from the directory it starts in. The token stays in this process: it is never printed, logged or returned. `leave`,
 //! the end of stdin and a signal all sign the member out.
 //!
 //! stdout carries the protocol, so nothing else is ever written to it.
 
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, JsonObject,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -29,6 +30,7 @@ use tokio::sync::Mutex;
 use crate::cli::McpFlags;
 use crate::clock::Clock;
 use crate::config::Config;
+use crate::registry::{self, reachable};
 use crate::{db, hook, mcp, member};
 
 const PREAMBLE: &str = include_str!("session_instructions.md").trim_ascii_end();
@@ -39,12 +41,15 @@ const REACH: Duration = Duration::from_secs(3);
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Serves stdio until it closes or a signal arrives, then signs the member out.
-pub(crate) async fn run(config_path: &Path, flags: McpFlags) -> Result<()> {
-    // A bad setting fails now, not at `join`.
-    Config::load(config_path, &flags)?;
+pub(crate) async fn run(config_path: Option<&Path>, flags: McpFlags) -> Result<()> {
+    let (config, database) = Config::load_for_mcp(config_path, &flags)?;
+    let addr = reachable(config.addr);
+    if !addr.ip().is_loopback() {
+        bail!("`mcp` only joins a board on this machine, and {addr} isn't a loopback address");
+    }
     let session = Session {
-        config_path: config_path.to_owned(),
-        flags: Arc::new(flags),
+        addr,
+        database,
         state: Arc::default(),
     };
     // Watched from before the first request, so no signal can end the process with a member in it.
@@ -91,8 +96,10 @@ fn signal() -> Result<impl Future<Output = ()>> {
 
 #[derive(Clone)]
 struct Session {
-    config_path: PathBuf,
-    flags: Arc<McpFlags>,
+    /// Where the board is: always loopback.
+    addr: SocketAddr,
+    /// The database the environment or a flag asked for.
+    database: Option<PathBuf>,
     state: Arc<Mutex<State>>,
 }
 
@@ -142,16 +149,6 @@ fn failed(error: &anyhow::Error) -> ErrorData {
     ErrorData::internal_error(format!("{error:#}"), None)
 }
 
-/// Where `serve` listening on `addr` is reached from this machine.
-fn reachable(addr: SocketAddr) -> SocketAddr {
-    let ip = match addr.ip() {
-        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
-        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
-        ip => ip,
-    };
-    SocketAddr::new(ip, addr.port())
-}
-
 fn no_board(addr: SocketAddr) -> Refusal {
     Refusal::new(
         "unavailable",
@@ -178,55 +175,55 @@ impl Session {
                 format!("you have already joined as {}; `leave` first", joined.id),
             )));
         }
-        let (config, databases) = Config::load_with_databases(&self.config_path, &*self.flags)?;
-        let addr = reachable(config.addr);
-        if !matches!(
+        let addr = self.addr;
+        let database = registry::served(addr)?;
+        let reached = matches!(
             tokio::time::timeout(REACH, TcpStream::connect(addr)).await,
             Ok(Ok(_))
-        ) {
+        );
+        let Some(database) = database.filter(|_| reached) else {
             return Ok(Err(no_board(addr)));
-        }
-        let url = format!("http://{addr}/mcp");
-        // Only the database `serve` uses gives a token it accepts: that is how it is known.
-        for database in &databases {
-            let pool = db::open(database).await?;
-            let mut conn = pool.acquire().await?;
-            let (member, token) =
-                member::add(&mut conn, Clock::System.now(), Some(name), false).await?;
-            let connected = tokio::time::timeout(DEADLINE, hook::connect(&url, token.expose()))
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|connected| connected);
-            let Ok(client) = connected else {
-                member::remove(&mut conn, Clock::System.now(), &member.id).await?;
-                continue;
-            };
-            drop(conn);
-            let result = CallToolResult::structured(json!({
-                "id": member.id,
-                "name": member.name,
-                "next": "call `board` to see who is here, and `leave` when you are finished",
-            }));
-            state.joined = Some(Arc::new(Joined {
-                id: member.id,
-                pool,
-                client,
-            }));
-            return Ok(Ok(result));
-        }
-        let tried = if databases.is_empty() {
-            config.db.display().to_string()
-        } else {
-            let tried: Vec<String> = databases.iter().map(|d| d.display().to_string()).collect();
-            tried.join(" or ")
         };
-        Ok(Err(Refusal::new(
-            "unavailable",
-            format!(
-                "the board at {addr} does not use the database {tried}: give `choreography mcp` \
-                 the same `--db` as `choreography serve`"
-            ),
-        )))
+        if let Some(asked) = &self.database
+            && !same_file(asked, &database)
+        {
+            return Ok(Err(Refusal::new(
+                "unavailable",
+                format!(
+                    "the board at {addr} serves {}, not {}",
+                    database.display(),
+                    asked.display()
+                ),
+            )));
+        }
+        let pool = db::attach(&database).await?;
+        let mut conn = pool.acquire().await?;
+        let (member, token) =
+            member::add(&mut conn, Clock::System.now(), Some(name), false).await?;
+        let url = format!("http://{addr}/mcp");
+        let connected = tokio::time::timeout(DEADLINE, hook::connect(&url, token.expose()))
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|connected| connected);
+        let client = match connected {
+            Ok(client) => client,
+            Err(error) => {
+                member::remove(&mut conn, Clock::System.now(), &member.id).await?;
+                return Err(error);
+            }
+        };
+        drop(conn);
+        let result = CallToolResult::structured(json!({
+            "id": member.id,
+            "name": member.name,
+            "next": "call `board` to see who is here, and `leave` when you are finished",
+        }));
+        state.joined = Some(Arc::new(Joined {
+            id: member.id,
+            pool,
+            client,
+        }));
+        Ok(Ok(result))
     }
 
     /// Signs the member out, if there is one; its id.
@@ -276,7 +273,7 @@ impl Session {
             .await
             .map_err(|e| failed(&e))?;
         if member.is_none() {
-            state.joined = None;
+            forget(&mut state.joined, &joined);
             return Ok(Refusal::new(
                 "not_joined",
                 "you are no longer a member of the board: call `join` again",
@@ -292,6 +289,23 @@ impl Session {
         )
         .result())
     }
+}
+
+/// Drops the membership a failed call was made with, unless another has taken its place.
+fn forget<T>(current: &mut Option<Arc<T>>, stale: &Arc<T>) {
+    if current
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, stale))
+    {
+        *current = None;
+    }
+}
+
+fn same_file(one: &Path, other: &Path) -> bool {
+    matches!(
+        (one.canonicalize(), other.canonicalize()),
+        (Ok(one), Ok(other)) if one == other
+    )
 }
 
 /// `join`, `leave` and the board's tools: all listed from the start.
@@ -372,5 +386,24 @@ impl ServerHandler for Session {
             .map_err(|error| failed(&error))?
             .unwrap_or_else(Refusal::result)
             .into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::forget;
+
+    #[test]
+    fn a_failed_call_forgets_its_own_membership_and_no_later_one() {
+        let stale = Arc::new("m_old");
+        let mut joined = Some(Arc::new("m_new"));
+        forget(&mut joined, &stale);
+        assert_eq!(joined.as_deref(), Some(&"m_new"));
+
+        let current = joined.clone().unwrap();
+        forget(&mut joined, &current);
+        assert_eq!(joined, None);
     }
 }

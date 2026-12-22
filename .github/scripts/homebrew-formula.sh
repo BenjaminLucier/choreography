@@ -58,7 +58,7 @@ class Choreography < Formula
   end
 
   service do
-    run [opt_bin/"choreography", "serve"]
+    run [opt_bin/"choreography", "serve", "--service"]
     keep_alive true
     log_path var/"log/choreography.log"
     error_log_path var/"log/choreography.log"

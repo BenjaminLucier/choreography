@@ -15,7 +15,7 @@ use crate::clock::Clock;
 use crate::config::Config;
 #[cfg(feature = "web")]
 use crate::web;
-use crate::{auth, db, mcp, retention};
+use crate::{auth, db, mcp, registry, retention};
 
 /// Serves until Ctrl-C, then finishes the requests in flight.
 pub(crate) async fn run(config: &Config) -> Result<()> {
@@ -28,6 +28,11 @@ pub(crate) async fn run(config: &Config) -> Result<()> {
     let addr = listener
         .local_addr()
         .context("reading the listening address")?;
+    // Held until the server stops: it is how `mcp` knows this board and its database.
+    let published = registry::publish(addr, &config.db).await;
+    if let Err(error) = &published {
+        tracing::warn!(error = %format!("{error:#}"), "`choreography mcp` can't find this board");
+    }
     tracing::info!(%addr, "listening");
     let app = Arc::new(AppState::new(pool.clone(), Clock::System, config));
     let streams = CancellationToken::new();

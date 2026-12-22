@@ -35,8 +35,22 @@ pub(crate) async fn open(path: &Path) -> Result<SqlitePool> {
         .with_context(|| format!("opening the database {}", path.display()))
 }
 
-/// The default database's directory, for the user alone when this makes it.
-fn create_private_dir(directory: &Path) -> io::Result<()> {
+/// Opens a database that `serve` has already opened: it is not created, migrated or rebuilt.
+pub(crate) async fn attach(path: &Path) -> Result<SqlitePool> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        .busy_timeout(BUSY_TIMEOUT);
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .with_context(|| format!("opening the database {}", path.display()))
+}
+
+/// A directory of the user's data, for the user alone when this makes it.
+pub(crate) fn create_private_dir(directory: &Path) -> io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

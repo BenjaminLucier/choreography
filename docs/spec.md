@@ -128,8 +128,14 @@ and forwards the seven to the running `serve` over `/mcp`.
 - `join` makes a new member straight in the database, as `member add` does, and keeps its token in
   memory: it is never printed, logged or returned. It never grants authority. A board tool called
   first is refused with `not_joined`. With no board running, `join` answers `unavailable` and says
-  how to start one; a database the board does not use is told apart by the board refusing the new
-  token.
+  how to start one.
+- A running `serve` records its database's path in `serving/` under the data directory and holds a
+  lock there. `mcp` opens that file only, never creating or migrating one, and only while the lock
+  is held, so a token goes to no server but the user's own. `mcp --db` asks for one database and
+  is refused when the board serves another.
+- `mcp` connects only to a loopback address, with no proxy. It takes no setting from the directory
+  it starts in: its config file is the one named by `--config` or `CHOREOGRAPHY_CONFIG`, else
+  `choreography.toml` in the data directory.
 - Every session is its own member. `leave`, the end of stdin, SIGINT, SIGTERM and SIGHUP all sign
   it out: the member is removed and its id retired, as by `member remove`, but its messages keep
   its name. What was pending for it is dropped, with the receipts on it. A process killed outright
@@ -493,7 +499,7 @@ choreography is one binary. Its operator console is built in behind the default 
 ### Commands
 
 ```text
-choreography serve
+choreography serve [--service]                    # --service: run in the data directory
 choreography mcp [--addr <addr>] [--db <path>]   # one agent session's stdio MCP server
 choreography member add [--name <description>] [--authority]   # prints the public id and token
 choreography member list

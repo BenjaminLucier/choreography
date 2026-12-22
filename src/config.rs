@@ -30,6 +30,11 @@ const DB_FILE: &str = "choreography.db";
 /// for `serve` and every `mcp`, wherever each is started. `choreography.db` when the user has no
 /// home directory.
 pub(crate) fn default_db() -> PathBuf {
+    data_dir().map_or_else(|| PathBuf::from(DB_FILE), |data| data.join(DB_FILE))
+}
+
+/// choreography's directory among the user's data; `None` without a home directory.
+pub(crate) fn data_dir() -> Option<PathBuf> {
     let absolute = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -43,10 +48,7 @@ pub(crate) fn default_db() -> PathBuf {
     } else {
         absolute("XDG_DATA_HOME").or_else(|| home().map(|home| home.join(".local/share")))
     };
-    data.map_or_else(
-        || PathBuf::from(DB_FILE),
-        |data| data.join("choreography").join(DB_FILE),
-    )
+    data.map(|data| data.join("choreography"))
 }
 
 /// A commented `choreography.toml` of every default, written by `config init`. A test keeps it in
@@ -244,35 +246,45 @@ impl Config {
     /// fine), then `CHOREOGRAPHY_*` variables, then the flags that were given. When none of them
     /// names a database, `./choreography.db` is used if it is there, else [`default_db`].
     pub(crate) fn load(path: &Path, flags: &impl Serialize) -> Result<Self> {
-        Ok(Self::load_with_databases(path, flags)?.0)
-    }
-
-    /// [`Config::load`], and the database files that exist and that a running `serve` may be
-    /// using: the one named, or else `./choreography.db` and [`default_db`].
-    pub(crate) fn load_with_databases(
-        path: &Path,
-        flags: &impl Serialize,
-    ) -> Result<(Self, Vec<PathBuf>)> {
-        let mut figment = Figment::new();
-        // figment 0.10.19's `file_exact` fails on a missing file, so a file that isn't there is
-        // left out here instead. Not `Toml::file`: for a relative path it also searches every
-        // parent directory, which could read another file than the one `config path` prints.
-        if path.exists() {
-            figment = figment.merge(Toml::file_exact(path));
-        }
-        figment = figment
-            .merge(Env::prefixed(ENV_PREFIX).split("__").ignore(&NOT_SETTINGS))
-            .merge(Serialized::defaults(flags));
+        let figment = layers(Some(path), flags);
         let named = figment.find_value("db").is_ok();
         let mut config: Self = figment.extract().context("reading the configuration")?;
-        let mut databases = vec![config.db.clone()];
         if !named && Path::new(DB_FILE).exists() {
             config.db = PathBuf::from(DB_FILE);
-            databases.insert(0, config.db.clone());
         }
-        databases.retain(|database| database.exists());
-        Ok((config, databases))
+        Ok(config)
     }
+
+    /// The settings of `mcp`, which starts in whatever project an agent works on and so takes
+    /// nothing from there: the file at `path` only when one was named, else the one in
+    /// [`data_dir`]. Also the database the environment or a flag asks for.
+    pub(crate) fn load_for_mcp(
+        path: Option<&Path>,
+        flags: &impl Serialize,
+    ) -> Result<(Self, Option<PathBuf>)> {
+        let own = data_dir().map(|data| data.join("choreography.toml"));
+        let config = layers(path.or(own.as_deref()), flags)
+            .extract()
+            .context("reading the configuration")?;
+        let asked = layers(None, flags).extract_inner::<PathBuf>("db").ok();
+        Ok((config, asked))
+    }
+}
+
+/// The file, the environment and the flags, later ones winning. The defaults are `Config`'s own.
+fn layers(path: Option<&Path>, flags: &impl Serialize) -> Figment {
+    let mut figment = Figment::new();
+    // figment 0.10.19's `file_exact` fails on a missing file, so a file that isn't there is left
+    // out here instead. Not `Toml::file`: for a relative path it also searches every parent
+    // directory, which could read another file than the one `config path` prints.
+    if let Some(path) = path
+        && path.exists()
+    {
+        figment = figment.merge(Toml::file_exact(path));
+    }
+    figment
+        .merge(Env::prefixed(ENV_PREFIX).split("__").ignore(&NOT_SETTINGS))
+        .merge(Serialized::defaults(flags))
 }
 
 #[cfg(test)]

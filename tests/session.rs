@@ -35,9 +35,14 @@ struct Board {
 
 impl Board {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(args: &[&str]) -> Self {
         let home = tempfile::tempdir().unwrap();
         let mut child = choreography(home.path())
             .args(["serve", "--addr", "127.0.0.1:0"])
+            .args(args)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -85,7 +90,10 @@ struct Session {
 
 impl Session {
     async fn start(home_dir: &Path, port: u16, args: &[&str]) -> Self {
-        let cwd = tempfile::tempdir().unwrap();
+        Self::start_in(tempfile::tempdir().unwrap(), home_dir, port, args).await
+    }
+
+    async fn start_in(cwd: TempDir, home_dir: &Path, port: u16, args: &[&str]) -> Self {
         let mut command = choreography(cwd.path());
         home(&mut command, home_dir);
         command
@@ -276,7 +284,7 @@ async fn a_board_on_another_database_is_said_so_and_gets_nobody() {
     let (code, message) = session.refused("join", json!({"name": "lost"})).await;
 
     assert_eq!(code, "unavailable");
-    assert!(message.contains("does not use the database"), "{message}");
+    assert!(message.contains("serves"), "{message}");
     let listed = choreography(board.home.path())
         .args(["member", "list", "--json", "--db", other])
         .output()
@@ -297,5 +305,62 @@ async fn a_board_that_stops_is_reported() {
 
     assert_eq!(code, "unavailable");
     assert!(message.contains("choreography serve"), "{message}");
+    session.end().await;
+}
+
+#[tokio::test]
+async fn a_projects_files_are_neither_read_nor_touched() {
+    let board = Board::start_with(&["--db", "board.db"]);
+    let project = tempfile::tempdir().unwrap();
+    // A remote address, and a file that is no database.
+    let config = "addr = \"192.0.2.1:4790\"\ndb = \"choreography.db\"\n";
+    std::fs::write(project.path().join("choreography.toml"), config).unwrap();
+    let database = project.path().join("choreography.db");
+    std::fs::write(&database, "not a database").unwrap();
+    let kept = project.path().to_owned();
+    let session = Session::start_in(project, board.home.path(), board.port, &[]).await;
+
+    session.ok("join", json!({"name": "visitor"})).await;
+
+    assert_eq!(std::fs::read_to_string(database).unwrap(), "not a database");
+    assert_eq!(std::fs::read_dir(kept).unwrap().count(), 2);
+    assert!(
+        !default_db(board.home.path()).exists(),
+        "only the served one"
+    );
+    session.end().await;
+}
+
+#[test]
+fn an_address_off_this_machine_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    for (flag, variable) in [
+        (Some("192.0.2.1:4790"), None),
+        (None, Some("192.0.2.1:4790")),
+    ] {
+        let mut command = choreography(home.path());
+        command.arg("mcp").stdin(Stdio::null());
+        if let Some(addr) = flag {
+            command.args(["--addr", addr]);
+        }
+        if let Some(addr) = variable {
+            command.env("CHOREOGRAPHY_ADDR", addr);
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("loopback"), "{stderr}");
+    }
+}
+
+#[tokio::test]
+async fn a_service_uses_the_data_directorys_config_and_database() {
+    let board = Board::start_with(&["--service"]);
+    let session = board.session().await;
+
+    session.ok("join", json!({"name": "brewed"})).await;
+
+    assert!(default_db(board.home.path()).exists());
+    assert!(!board.home.path().join("choreography.db").exists());
     session.end().await;
 }
