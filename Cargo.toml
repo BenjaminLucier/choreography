@@ -49,7 +49,7 @@ anyhow = "1.0.105"
 # console's message list.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "query", "tokio"] }
 # The console's page cursors: the `seq` they stop at, in a form that says nothing about it.
-base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 # `member list` prints a table.
 comfy-table = { version = "8.0.1", features = ["custom_styling"] }
